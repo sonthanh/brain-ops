@@ -27,6 +27,9 @@ import { AUTOMATIONS, type AutomationSpec } from "./automations.config.ts";
 const HOME = homedir();
 const STATE_ROOT = `${HOME}/.local/state/brain-automations`;
 const ENV_FILE = process.env.BRAIN_ENV_FILE ?? `${HOME}/.config/brain/env`;
+// Long-lived `claude setup-token` token. The interactive sign-in ends ~monthly and took every
+// job down at once on 2026-08-12 (ai-brain#461). Never in git; chmod 600.
+const CLAUDE_SECRET_FILE = process.env.BRAIN_CLAUDE_SECRET_FILE ?? `${HOME}/.secret/claude.env`;
 const USAGE_FILE = process.env.CC_USAGE_FILE ?? `${HOME}/.cache/ccstatusline/usage.json`;
 const QUOTA_THRESHOLD = Number(process.env.BRAIN_AUTOMATION_QUOTA_THRESHOLD ?? 90);
 // Hard wall-clock cap when a spec doesn't set its own. Covers the observed runtimes (vault-lint
@@ -123,7 +126,7 @@ export function quotaDecision(
 // IO shell
 // ---------------------------------------------------------------------------
 
-function loadEnv(file: string): Record<string, string> {
+export function loadEnv(file: string): Record<string, string> {
   const env: Record<string, string> = {};
   if (!existsSync(file)) return env;
   for (const raw of readFileSync(file, "utf8").split("\n")) {
@@ -132,6 +135,15 @@ function loadEnv(file: string): Record<string, string> {
     const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, "");
   }
+  return env;
+}
+
+/** Child env for `claude -p`: base env plus CLAUDE_CODE_OAUTH_TOKEN from the secret file, if set. */
+export function claudeChildEnv(base: Record<string, string | undefined>, secretFile: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) if (v !== undefined) env[k] = v;
+  const token = loadEnv(secretFile).CLAUDE_CODE_OAUTH_TOKEN;
+  if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
   return env;
 }
 
@@ -246,7 +258,8 @@ function main(): number {
   // background tasks at a 600s default ceiling (CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS) and exits
   // "successfully" but incomplete. =0 makes -p wait for the workflow; the harness then re-invokes
   // the agent to finish (verified). Bounded by `timeout` below so it can't wait forever.
-  const env: Record<string, string> = { ...process.env };
+  const env = claudeChildEnv(process.env, CLAUDE_SECRET_FILE);
+  if (!env.CLAUDE_CODE_OAUTH_TOKEN) log(`WARN: no CLAUDE_CODE_OAUTH_TOKEN in ${CLAUDE_SECRET_FILE} — using the interactive sign-in, which expires (ai-brain#461)`);
   if (spec.waitForBackgroundTasks) env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = "0";
   const timeoutMs = spec.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 

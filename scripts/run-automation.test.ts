@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import {
   classifyPrecheckExit,
+  claudeChildEnv,
   classifyRunOutcome,
   dedupMarker,
   isoWeekMarker,
@@ -180,5 +181,28 @@ describe("no automation still owns a job that moved to CI", () => {
     // Leaving it here scheduled would fire the local Saturday job 17 minutes before the cloud
     // one, burning the personal Claude quota it was moved off in the first place.
     expect(AUTOMATIONS["geo-digest"]).toBeUndefined();
+  });
+});
+
+describe("claudeChildEnv (setup-token for unattended jobs, ai-brain#461)", () => {
+  const { mkdtempSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "run-automation-"));
+
+  test("passes CLAUDE_CODE_OAUTH_TOKEN from the secret file to the child", () => {
+    const f = join(dir, "with.env");
+    writeFileSync(f, "#export CLAUDE_CODE_OAUTH_TOKEN=old\nexport CLAUDE_CODE_OAUTH_TOKEN=tok-123\nOTHER=x\n");
+    const env = claudeChildEnv({ PATH: "/bin" }, f);
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("tok-123");
+    expect(env.PATH).toBe("/bin");
+    expect(env.OTHER).toBeUndefined();
+  });
+
+  test("no token when the line is missing or commented out", () => {
+    const f = join(dir, "commented.env");
+    writeFileSync(f, "#export CLAUDE_CODE_OAUTH_TOKEN=old\n");
+    expect(claudeChildEnv({ PATH: "/bin" }, f).CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    expect(claudeChildEnv({ PATH: "/bin" }, join(dir, "missing.env")).CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
   });
 });
