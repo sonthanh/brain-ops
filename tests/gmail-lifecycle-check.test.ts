@@ -1,7 +1,10 @@
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import type { gmail_v1 } from "@googleapis/gmail";
 import { join } from "node:path";
 import { checkLifecycle } from "../src/lib/lifecycle.ts";
+import { runLifecycleCheck } from "../src/gmail-lifecycle-check.ts";
+import { readLearnings } from "../src/lib/learnings.ts";
 import {
   writeLedger,
   readLedger,
@@ -934,6 +937,43 @@ describe("gmail-lifecycle-check", () => {
       const rows: DraftLedgerRow[] = [ledgerRow({ draftId: "a" })];
       const survivors = removeProcessedRows(rows, ["z"]);
       expect(survivors.map((r) => r.draftId)).toEqual(["a"]);
+    });
+  });
+  describe("runLifecycleCheck — stale signal written once (regression 2026-12-13)", () => {
+    test("a stale draft checked on every run adds ONE stale learning, not one per run", async () => {
+      const ledgerPath = join(TEST_DIR, "drafts-outstanding.md");
+      const classifyPath = join(TEST_DIR, "gmail-classify-learnings.md");
+      const draftPath = join(TEST_DIR, "gmail-draft-learnings.md");
+      const rulesPath = join(TEST_DIR, "gmail-rules.md");
+      writeFileSync(rulesPath, "### Send-as identities\n- thanh@emvn.co\n\n### Team domains (internal)\n- @emvn.co\n");
+      writeLedger(ledgerPath, [
+        ledgerRow({ draftId: "d-stale", threadId: "t-stale", createdAt: "2026-04-01 10:00 UTC" }),
+      ]);
+      const { gmail } = createMockGmail({
+        aliveDrafts: new Map([["d-stale", { body: "default body" }]]),
+        threadMessages: {
+          "t-stale": [
+            { id: "m5", from: "external@test.com", internalDateMs: Date.parse("2026-03-31T09:00:00Z"), body: "orig" },
+          ],
+        },
+      });
+      const opts = {
+        ledgerPath,
+        rulesPath,
+        classifyLearningsPath: classifyPath,
+        draftLearningsPath: draftPath,
+        // @ts-expect-error mock client
+        gmail: gmail as gmail_v1.Gmail,
+      };
+
+      await runLifecycleCheck({ ...opts, now: NOW });
+      await runLifecycleCheck({ ...opts, now: new Date("2026-04-21T14:00:00Z") });
+      await runLifecycleCheck({ ...opts, now: new Date("2026-04-21T16:00:00Z") });
+
+      const stale = readLearnings(classifyPath).filter((e) => e.type === "stale");
+      expect(stale).toHaveLength(1);
+      expect(stale[0]?.threadId).toBe("t-stale");
+      expect(readLedger(ledgerPath).map((r) => r.draftId)).toEqual(["d-stale"]);
     });
   });
 });

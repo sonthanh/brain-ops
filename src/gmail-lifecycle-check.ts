@@ -1,8 +1,9 @@
+import type { gmail_v1 } from "@googleapis/gmail";
 import { createGmailClient } from "./lib/gmail-client.ts";
 import { parseIdentities } from "./lib/identities.ts";
 import { readLedger, writeLedger, removeProcessedRows } from "./lib/ledger.ts";
 import { checkLifecycle } from "./lib/lifecycle.ts";
-import { appendLearning } from "./lib/learnings.ts";
+import { appendLearning, appendLearningIfAbsent } from "./lib/learnings.ts";
 
 export interface LifecycleRunOptions {
   ledgerPath: string;
@@ -10,6 +11,8 @@ export interface LifecycleRunOptions {
   classifyLearningsPath: string;
   draftLearningsPath: string;
   credentialsPath?: string;
+  /** Injected client (tests). Default: built from credentialsPath. */
+  gmail?: gmail_v1.Gmail;
   staleDays?: number;
   now?: Date;
 }
@@ -46,7 +49,7 @@ export async function runLifecycleCheck(
   }
 
   const identities = parseIdentities(options.rulesPath);
-  const gmail = createGmailClient(options.credentialsPath);
+  const gmail = options.gmail ?? createGmailClient(options.credentialsPath);
   const result = await checkLifecycle({
     ledgerRows: rows,
     gmail,
@@ -55,8 +58,11 @@ export async function runLifecycleCheck(
     ...(options.staleDays !== undefined ? { staleDays: options.staleDays } : {}),
   });
 
+  // If-absent: a stale draft keeps its ledger row, so it is re-flagged every
+  // run. A plain append wrote the same "stale" line 8x/day and filled the 8KB
+  // FIFO with 2 threads, pushing out every real lesson (2026-11 → 2026-12-13).
   for (const signal of result.classifySignals) {
-    appendLearning(options.classifyLearningsPath, signal);
+    appendLearningIfAbsent(options.classifyLearningsPath, signal);
   }
   for (const signal of result.draftSignals) {
     appendLearning(options.draftLearningsPath, signal);
