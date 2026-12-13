@@ -36,7 +36,7 @@ export interface JobFacts {
   lastExit: number | null;
   schedule: Schedule;
   lastActivity: Date | null;
-  run?: Omit<RunLog, "lastTickAt">;
+  run?: RunLog;
 }
 
 export interface Assessment {
@@ -192,8 +192,7 @@ function gatherJobs(): JobFacts[] {
     };
     const cronLog = stateDir ? join(stateDir, "cron.log") : null;
     if (automationId && cronLog && existsSync(cronLog)) {
-      const { lastTickAt: _t, ...run } = parseRunLog(readFileSync(cronLog, "utf8"));
-      job.run = run;
+      job.run = parseRunLog(readFileSync(cronLog, "utf8"));
     }
     return job;
   });
@@ -222,6 +221,8 @@ function main(): number {
     lastActivity: j.lastActivity?.toISOString() ?? null,
     lastExit: j.lastExit,
     lastRun: j.run?.outcome ?? null,
+    // Start of the run the lastRun/warnings come from. A warning repeats only if this changes.
+    lastRunAt: j.run?.lastTickAt ?? null,
     ...assess(j, now),
   }));
   const count = (s: Assessment["status"]) => rows.filter((r) => r.status === s).length;
