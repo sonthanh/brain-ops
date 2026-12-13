@@ -3,6 +3,10 @@ import {
   DAILY_ISSUE_CAP,
   ISSUE_LABELS,
   WATCHED,
+  BRAIN_SILENT_HOURS,
+  BRAIN_SILENT_TITLE,
+  brainSilence,
+  brainSilentBody,
   issueBody,
   issueTitle,
   pickActionableFailures,
@@ -134,5 +138,49 @@ describe("schedule-only workflows (Geo Digest)", () => {
   test("repos without a rerun command keep the push-and-watch instruction only", () => {
     const body = issueBody(WATCHED[0]!, run({ id: 8, conclusion: "failure" }), "tail");
     expect(body).not.toContain("does not run on push");
+  });
+});
+
+describe("Brain silence check", () => {
+  // 2026-12-13: Orca launched Brain via the shell alias `cc`; when that fails Brain's
+  // health checks stop and only Orca's run history shows it. Each health check run
+  // appends one line to health-history.md, so a stale newest line = Brain is silent.
+  const now = new Date("2026-12-13T22:00:00Z");
+
+  test("newest line under the limit → not silent", () => {
+    const text = "2026-12-13T09:45:57Z ok=5 warn=8\n2026-12-13T20:31:00Z ok=14 warn=0\n";
+    const r = brainSilence(text, now);
+    expect(r.silent).toBe(false);
+    expect(r.lastAt).toBe("2026-12-13T20:31:00Z");
+  });
+
+  test("newest line older than 13h → silent, with its age", () => {
+    const r = brainSilence("2026-12-13T08:30:00Z ok=14\n", now);
+    expect(r.silent).toBe(true);
+    expect(r.lastAt).toBe("2026-12-13T08:30:00Z");
+    expect(r.ageHours).toBeCloseTo(13.5, 1);
+  });
+
+  test("uses the newest timestamp, not the last line, and skips non-timestamp lines", () => {
+    const text = "# header\n2026-12-13T20:00:00Z ok\n2026-12-12T09:00:00Z ok\nnote\n";
+    expect(brainSilence(text, now).lastAt).toBe("2026-12-13T20:00:00Z");
+  });
+
+  test("missing or empty file → silent with no last run", () => {
+    expect(brainSilence(null, now)).toEqual({ silent: true, lastAt: null, ageHours: null });
+    expect(brainSilence("", now).silent).toBe(true);
+  });
+
+  test("limit is 13h: two runs a day (09:30, 21:30) plus an hour of slack", () => {
+    expect(BRAIN_SILENT_HOURS).toBe(13);
+  });
+
+  test("title starts with the deduped [brain-bot] prefix; body says how to check", () => {
+    expect(BRAIN_SILENT_TITLE.startsWith("[brain-bot] Brain silent:")).toBe(true);
+    const body = brainSilentBody({ silent: true, lastAt: "2026-12-13T08:30:00Z", ageHours: 13.5 });
+    expect(body).toContain("2026-12-13T08:30:00Z");
+    expect(body).toContain("13.5");
+    expect(body).toContain("Local jobs health check");
+    expect(brainSilentBody({ silent: true, lastAt: null, ageHours: null })).toContain("no line");
   });
 });

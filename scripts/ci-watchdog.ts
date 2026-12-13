@@ -144,6 +144,65 @@ _Filed by ci-watchdog (brain-ops/scripts/ci-watchdog.ts)._`;
 export const ISSUE_LABELS = ["status:ready", "owner:bot", "weight:quick", "priority:p1"];
 
 // ---------------------------------------------------------------------------
+// Brain silence check (added 2026-12-13, Brain T3)
+//
+// The Orca bot "Brain" runs the "Local jobs health check" at 09:30 and 21:30
+// local; each run appends one ISO-timestamped line to its health-history.md.
+// If Orca cannot start Claude (2026-12-13: it launched via the shell alias
+// `cc`), those runs fail and only Orca's run history shows it. A stale newest
+// line means Brain went silent → file one deduped issue + notify.
+// ---------------------------------------------------------------------------
+
+export const BRAIN_HEALTH_HISTORY = "~/.orca/bots/brain/memory/health-history.md";
+export const BRAIN_SILENT_HOURS = 13; // two runs a day, 12h apart, + 1h slack
+export const BRAIN_SILENT_TITLE = "[brain-bot] Brain silent: no health check run in over 13 hours";
+export const BRAIN_SILENT_LABELS = ["status:ready", "owner:bot"];
+
+export interface BrainSilence {
+  silent: boolean;
+  lastAt: string | null;
+  ageHours: number | null;
+}
+
+/** Pure: newest ISO timestamp at the start of a line decides; none → silent. */
+export function brainSilence(text: string | null, now: Date, maxHours: number = BRAIN_SILENT_HOURS): BrainSilence {
+  let newest: { at: string; ms: number } | null = null;
+  for (const line of (text ?? "").split("\n")) {
+    const at = line.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\b/)?.[1];
+    if (!at) continue;
+    const ms = Date.parse(at);
+    if (!Number.isNaN(ms) && (!newest || ms > newest.ms)) newest = { at, ms };
+  }
+  if (!newest) return { silent: true, lastAt: null, ageHours: null };
+  const ageHours = Math.round(((now.getTime() - newest.ms) / 3_600_000) * 10) / 10;
+  return { silent: ageHours > maxHours, lastAt: newest.at, ageHours };
+}
+
+export function brainSilentBody(s: BrainSilence): string {
+  const seen = s.lastAt
+    ? `The newest line in \`${BRAIN_HEALTH_HISTORY}\` is from **${s.lastAt}** (${s.ageHours} hours ago).`
+    : `\`${BRAIN_HEALTH_HISTORY}\` is missing or has no line with a timestamp.`;
+  return `## Goal
+
+The Orca bot **Brain** has not finished a "Local jobs health check" run in over ${BRAIN_SILENT_HOURS} hours. It runs at 09:30 and 21:30 local and appends one line each time.
+
+${seen}
+
+## How to check
+
+- Orca → Brain → Automations → "Local jobs health check": open the latest run and read why it failed or did not start.
+- Common cause: Orca cannot start Claude (agent command, sign-in, or usage limit). Check Orca's Claude agent settings.
+- After a fix, run the health check once by hand and confirm a new line lands in the file.
+
+## Acceptance criteria
+
+- [ ] A new health-history line is written by a scheduled run
+- [ ] Root cause named in a comment here
+
+_Filed by ci-watchdog (brain-ops/scripts/ci-watchdog.ts). Close this issue once Brain runs again; the watchdog files a new one if it goes silent later._`;
+}
+
+// ---------------------------------------------------------------------------
 // shell plumbing (not under test)
 // ---------------------------------------------------------------------------
 
@@ -208,6 +267,41 @@ if (import.meta.main) {
     : { seen: [], filed: [] };
   const seen = new Set(state.seen);
   const todayUTC = new Date().toISOString().slice(0, 10);
+
+  // Brain silence check — own try, so a failure here never blocks the CI watch below.
+  try {
+    const historyPath = BRAIN_HEALTH_HISTORY.replace(/^~/, process.env.HOME ?? "");
+    const silence = brainSilence(existsSync(historyPath) ? readFileSync(historyPath, "utf8") : null, new Date());
+    if (!silence.silent) {
+      log(`ok — Brain: last health check ${silence.lastAt} (${silence.ageHours}h ago)`);
+    } else {
+      const open = await gh([
+        "issue", "list", "-R", TASK_REPO, "--state", "open",
+        "--search", `"[brain-bot] Brain silent:" in:title`,
+        "--json", "number,title", "--jq", `[.[] | select(.title | startswith("[brain-bot] Brain silent:"))] | length`,
+      ]);
+      if (Number(open.trim()) > 0) {
+        log(`dup — Brain silent (last ${silence.lastAt ?? "none"}); an open issue already exists`);
+      } else if (dryRun) {
+        log(`DRY-RUN — would file on ${TASK_REPO}: "${BRAIN_SILENT_TITLE}" (last ${silence.lastAt ?? "none"})`);
+      } else {
+        const issueUrl = (
+          await gh([
+            "issue", "create", "-R", TASK_REPO,
+            "--title", BRAIN_SILENT_TITLE,
+            "--body", brainSilentBody(silence),
+            ...BRAIN_SILENT_LABELS.flatMap((l) => ["--label", l]),
+          ])
+        ).trim();
+        log(`FILED — ${issueUrl} Brain silent (last ${silence.lastAt ?? "none"})`);
+        const msg = `🔇 Brain has not run its health check in over ${BRAIN_SILENT_HOURS}h (last: ${silence.lastAt ?? "none"}). Check Orca → Brain → Automations: ${issueUrl}`;
+        notifyMac(msg);
+        await notifyTelegram(msg);
+      }
+    }
+  } catch (e) {
+    log(`ERROR — Brain silence check: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   try {
     for (const cfg of WATCHED) {
