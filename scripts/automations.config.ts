@@ -58,9 +58,10 @@ export interface AutomationSpec {
    */
   timeoutMs?: number;
   /**
-   * Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 so `claude -p` waits for a detached Workflow
-   * instead of killing it at the 600s default ceiling. Required for skills that invoke the
-   * Workflow tool (geo-dev). Bounded by timeoutMs so it can't wait truly forever.
+   * Set CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 so `claude -p` waits for a background task
+   * (a detached Workflow, or a long background Bash command such as geo-dev's bun runner)
+   * instead of killing it at the 600s default ceiling. Bounded by timeoutMs so it can't wait
+   * truly forever.
    */
   waitForBackgroundTasks?: boolean;
 }
@@ -186,14 +187,15 @@ export const AUTOMATIONS: Record<string, AutomationSpec> = {
     quotaGate: true,
     alertOnFail: true,
     pluginDirs: [GEO],
-    // geo-dev invokes the Workflow tool (workflows/geo-dev.mjs) as a detached background task.
-    // Without this, claude -p kills it at the 600s ceiling → run exits "done OK" but incomplete
-    // (no outcome log, no PR). Wait for it; the workflow can run long, so cap at 90 min.
+    // geo-dev runs the bun runner (scripts/geo-dev-run.ts, no Workflow tool — ai-brain#416) as a
+    // background Bash task, since it outlasts the 10-min foreground cap. Without this, claude -p
+    // kills it at the 600s ceiling → run exits "done OK" but incomplete (no outcome log, no PR).
+    // Wait for it; the runner can run long, so cap at 90 min.
     waitForBackgroundTasks: true,
     timeoutMs: 90 * 60 * 1000,
     precheck: `${BUN_BIN} run ${GEO}/scripts/geo-dev-precheck.ts`,
     prompt:
-      "/goal Run the daily /geo-dev self-development loop to completion. Plugin source = /Users/thanhdo/work/brain-geo-analysis-plugin. Vault + gh_task_repo are in ~/.brain-os/brain-os.config.md. Runs locally — no vault bootstrap. Read the skill spec at skills/geo-dev/SKILL.md and follow every phase exactly. The Phase-0 change-gate has already passed (precheck). Run the Phase-1 pre-flight (ToolSearch select:Workflow) once; if the tool is missing, follow the spec's tool-missing path (report + fail row reason=workflow-tool-unavailable, NO --save, never orchestrate by hand) — that is a finished run and meets Done below. If the tool is present, invoke the Workflow tool with scriptPath ABSOLUTE /Users/thanhdo/work/brain-geo-analysis-plugin/workflows/geo-dev.mjs and args {}; do NOT poll it with Bash/Monitor loops, wait for completion and read its returned summary. After it returns, advance the cursor: bun run scripts/geo-dev-precheck.ts --save, and confirm the Workflow wrote the report + the terminal outcome-log line; if it crashed before the Report phase, write a fail outcome line yourself (reason=workflow-crash). Rules: edit ONLY this source repo, never installed plugin copies; issues → sonthanh/ai-brain (labels geo-dev, status:ready), NEVER the plugin repo; every decided gap lands as a PR for human merge, never force-push to main; content gaps (essays/sources/prompts/framework) are OUT of scope — route to /geo-improve; zero decided gaps is a valid, SUCCESSFUL day. Done = an outcome-log row for today exists in {vault}/daily/skill-outcomes/geo-dev.log AND is committed+pushed to the vault. Do not stop until confirmed.",
+      "/goal Run the daily /geo-dev self-development loop to completion. Plugin source = /Users/thanhdo/work/brain-geo-analysis-plugin. Vault + gh_task_repo are in ~/.brain-os/brain-os.config.md. Runs locally — no vault bootstrap. Read the skill spec at skills/geo-dev/SKILL.md and follow every phase exactly. The Phase-0 change-gate has already passed (precheck). Phase 1: from the plugin root run `bun run scripts/geo-dev-run.ts` as ONE background Bash command (it can take up to an hour) and wait for it to exit; do NOT poll it with sleep/Monitor loops, and do NOT use the Workflow tool. The runner does Analyze → Decide → Issue → Implement → Evaluate → Report itself; its Report phase writes the report + the terminal outcome-log row, pushes the vault, and saves the cursor. Exit 0: confirm today's row exists and is pushed. Non-zero exit: follow the spec's runner-crash path (report + fail row reason=runner-crash, NO --save) — that is a finished run and meets Done below. Never wait on a human reply and never park the schedule; a blocked run logs fail with a reason and the next day retries. Rules: edit ONLY this source repo, never installed plugin copies; issues → sonthanh/ai-brain (labels geo-dev, status:ready), NEVER the plugin repo; every decided gap lands as a PR, never force-push to main; content gaps (essays/sources/prompts/framework) are OUT of scope — route to /geo-improve; zero decided gaps is a valid, SUCCESSFUL day. Done = an outcome-log row for today exists in {vault}/daily/skill-outcomes/geo-dev.log AND is committed+pushed to the vault. Do not stop until confirmed.",
   },
 
   // "geo-digest" lived here until 2026-08-08. It now runs in GitHub Actions —

@@ -114,9 +114,9 @@ describe("automations.config integrity", () => {
       expect(existsSync(bin)).toBe(true);
     }
   });
-  test("geo-dev waits for its background Workflow (else -p kills it at 600s)", () => {
-    // It invokes the Workflow tool as a detached task. Missing the flag makes claude -p SIGKILL
-    // the workflow at 600s and exit "done OK" having produced nothing — the W30 digest failure.
+  test("geo-dev waits for its background runner (else -p kills it at 600s)", () => {
+    // It starts scripts/geo-dev-run.ts as a background Bash task. Missing the flag makes claude -p
+    // SIGKILL it at 600s and exit "done OK" having produced nothing — the W30 digest failure.
     // geo-digest carried the same requirement; it now lives in ai-brain's geo-digest.yml, which
     // sets CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 directly on the step.
     for (const id of ["geo-dev"]) {
@@ -125,13 +125,23 @@ describe("automations.config integrity", () => {
       expect(s.timeoutMs).toBeGreaterThan(45 * 60 * 1000); // long workflow needs > default cap
     }
   });
-  test("geo-dev /goal treats the tool-missing pre-flight as a finished run", () => {
-    // The /goal Stop hook judges against this prompt. An unconditional "invoke the Workflow tool"
-    // blocked the correct tool-missing exit 4 times on 2026-09-28 after the row was already pushed.
+  test("geo-dev /goal runs the bun runner, not the Workflow tool (ai-brain#416)", () => {
+    // The Workflow tool can be missing from a headless session; that parked geo-dev for weeks.
     const p = AUTOMATIONS["geo-dev"].prompt;
-    expect(p).toContain("if the tool is missing, follow the spec's tool-missing path");
+    expect(p).toContain("bun run scripts/geo-dev-run.ts");
+    expect(p).toContain("do NOT use the Workflow tool");
+    expect(p).not.toContain("ToolSearch select:Workflow");
+  });
+  test("geo-dev /goal treats a runner crash as a finished run and never waits on a human", () => {
+    // The /goal Stop hook judges against this prompt, so the crash path must read as Done.
+    const p = AUTOMATIONS["geo-dev"].prompt;
+    expect(p).toContain("reason=runner-crash");
     expect(p).toContain("that is a finished run and meets Done below");
-    expect(p).toContain("If the tool is present, invoke the Workflow tool");
+    expect(p).toContain("Never wait on a human reply and never park the schedule");
+  });
+  test("every /goal prompt stays under the 4000-char cap", () => {
+    // /goal silently exits 0 when the condition is over 4000 chars.
+    for (const s of Object.values(AUTOMATIONS)) expect(s.prompt.length).toBeLessThan(4000);
   });
 });
 
