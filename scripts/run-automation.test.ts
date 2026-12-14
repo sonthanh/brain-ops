@@ -114,30 +114,11 @@ describe("automations.config integrity", () => {
       expect(existsSync(bin)).toBe(true);
     }
   });
-  test("geo-dev waits for its background runner (else -p kills it at 600s)", () => {
-    // It starts scripts/geo-dev-run.ts as a background Bash task. Missing the flag makes claude -p
-    // SIGKILL it at 600s and exit "done OK" having produced nothing — the W30 digest failure.
-    // geo-digest carried the same requirement; it now lives in ai-brain's geo-digest.yml, which
-    // sets CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 directly on the step.
-    for (const id of ["geo-dev"]) {
-      const s = AUTOMATIONS[id];
-      expect(s.waitForBackgroundTasks).toBe(true);
-      expect(s.timeoutMs).toBeGreaterThan(45 * 60 * 1000); // long workflow needs > default cap
-    }
-  });
-  test("geo-dev /goal runs the bun runner, not the Workflow tool (ai-brain#416)", () => {
-    // The Workflow tool can be missing from a headless session; that parked geo-dev for weeks.
-    const p = AUTOMATIONS["geo-dev"].prompt;
-    expect(p).toContain("bun run scripts/geo-dev-run.ts");
-    expect(p).toContain("do NOT use the Workflow tool");
-    expect(p).not.toContain("ToolSearch select:Workflow");
-  });
-  test("geo-dev /goal treats a runner crash as a finished run and never waits on a human", () => {
-    // The /goal Stop hook judges against this prompt, so the crash path must read as Done.
-    const p = AUTOMATIONS["geo-dev"].prompt;
-    expect(p).toContain("reason=runner-crash");
-    expect(p).toContain("that is a finished run and meets Done below");
-    expect(p).toContain("Never wait on a human reply and never park the schedule");
+  test("geo-dev and geo-improve are not launchd jobs — Geo's Orca automations own them", () => {
+    // Moved 2026-12-14 to Orca automations "geo-dev daily" / "geo-improve weekly" (token-budget
+    // gated). Re-adding them here would make gen-automation-plists.ts install a second copy.
+    expect(AUTOMATIONS["geo-dev"]).toBeUndefined();
+    expect(AUTOMATIONS["geo-improve"]).toBeUndefined();
   });
   test("every /goal prompt stays under the 4000-char cap", () => {
     // /goal silently exits 0 when the condition is over 4000 chars.

@@ -177,27 +177,6 @@ export const AUTOMATIONS: Record<string, AutomationSpec> = {
       "/goal Weekly GitHub issue-backlog cleanup for sonthanh/ai-brain. Reduce clutter by closing only issues that are genuinely DONE, OBSOLETE, or DUPLICATES. This backlog is ~94% human-gated — most issues must stay open. When in doubt, LEAVE IT. This task ONLY closes/comments GitHub issues via gh: make NO file edits and NO git commits in any repo. STEP 1 — list open issues: gh issue list --repo sonthanh/ai-brain --state open --limit 300 --json number,title,labels,updatedAt,body. STEP 2 — for each, VERIFY live state with `gh issue view <N>` (never trust a stale list), then close ONLY high-confidence cases: (a) ALREADY SHIPPED — a linked PR/commit merged, or the change clearly landed; (b) STALE ARTIFACT — an auto-generated report/log issue whose actionable content is already captured elsewhere; (c) SUPERSEDED / DUPLICATE — a newer issue or shipped decision replaces it (link the survivor in the comment); (d) ALREADY RESOLVED — e.g. a memory-triage issue whose source file is gone. Close via: bash ~/work/brain-os-plugin/scripts/gh-tasks/close-issue.sh <N> --comment \"<one-line reason — and 'reopen if I misjudged this'>\". STEP 3 — NEVER auto-close (leave them, post NO comment): strategic / EMVN / company work; creative music-lyric work; content/writing voice work; stories / plans needing decomposition (type:plan); anything with recent activity, an active human decision, or genuine open value. STEP 4 — conservatism is the whole point: if you are not HIGHLY confident an issue is done/obsolete/duplicate, do NOT close it. Closing zero issues is a valid, good outcome. Done means you finished with a summary: each issue closed + its one-line reason, and the count left open. Do not pause to ask for confirmation.",
   },
 
-  "geo-dev": {
-    id: "geo-dev",
-    label: "Geo dev",
-    model: "opus",
-    workdir: GEO,
-    schedule: [{ Hour: 7, Minute: 0 }],
-    dedup: "day",
-    quotaGate: true,
-    alertOnFail: true,
-    pluginDirs: [GEO],
-    // geo-dev runs the bun runner (scripts/geo-dev-run.ts, no Workflow tool — ai-brain#416) as a
-    // background Bash task, since it outlasts the 10-min foreground cap. Without this, claude -p
-    // kills it at the 600s ceiling → run exits "done OK" but incomplete (no outcome log, no PR).
-    // Wait for it; the runner can run long, so cap at 90 min.
-    waitForBackgroundTasks: true,
-    timeoutMs: 90 * 60 * 1000,
-    precheck: `${BUN_BIN} run ${GEO}/scripts/geo-dev-precheck.ts`,
-    prompt:
-      "/goal Run the daily /geo-dev self-development loop to completion. Plugin source = /Users/thanhdo/work/brain-geo-analysis-plugin. Vault + gh_task_repo are in ~/.brain-os/brain-os.config.md. Runs locally — no vault bootstrap. Read the skill spec at skills/geo-dev/SKILL.md and follow every phase exactly. The Phase-0 change-gate has already passed (precheck). Phase 1: from the plugin root run `bun run scripts/geo-dev-run.ts` as ONE background Bash command (it can take up to an hour) and wait for it to exit; do NOT poll it with sleep/Monitor loops, and do NOT use the Workflow tool. The runner does Analyze → Decide → Issue → Implement → Evaluate → Report itself; its Report phase writes the report + the terminal outcome-log row, pushes the vault, and saves the cursor. Exit 0: confirm today's row exists and is pushed. Non-zero exit: follow the spec's runner-crash path (report + fail row reason=runner-crash, NO --save) — that is a finished run and meets Done below. Never wait on a human reply and never park the schedule; a blocked run logs fail with a reason and the next day retries. Rules: edit ONLY this source repo, never installed plugin copies; issues → sonthanh/ai-brain (labels geo-dev, status:ready), NEVER the plugin repo; every decided gap lands as a PR, never force-push to main; content gaps (essays/sources/prompts/framework) are OUT of scope — route to /geo-improve; zero decided gaps is a valid, SUCCESSFUL day. Done = an outcome-log row for today exists in {vault}/daily/skill-outcomes/geo-dev.log AND is committed+pushed to the vault. Do not stop until confirmed.",
-  },
-
   // "geo-digest" lived here until 2026-08-08. It now runs in GitHub Actions —
   // sonthanh/ai-brain .github/workflows/geo-digest.yml — because the local job ran as the
   // personal Claude account and died on "You've hit your session limit" three Saturdays
@@ -209,19 +188,13 @@ export const AUTOMATIONS: Record<string, AutomationSpec> = {
   // there is exactly one home; `git show 'HEAD^:scripts/automations.config.ts'` has the
   // original if it ever needs to come back.
 
-  "geo-improve": {
-    id: "geo-improve",
-    label: "Geo improve",
-    model: "opus",
-    workdir: GEO,
-    schedule: [{ Hour: 21, Minute: 0, Weekday: 5 }], // Friday
-    dedup: "day",
-    quotaGate: true,
-    alertOnFail: true,
-    pluginDirs: [GEO],
-    prompt:
-      "/goal Run the weekly /geo-improve pass to completion. Vault root = /Users/thanhdo/work/brain. Plugin source = /Users/thanhdo/work/brain-geo-analysis-plugin (this worktree). vault_path + gh_task_repo are in ~/.brain-os/brain-os.config.md. Runs locally — no vault bootstrap. Read the /geo-improve skill spec at /Users/thanhdo/work/brain-geo-analysis-plugin/skills/geo-improve/SKILL.md and execute ALL phases: Phase 1 drain the backlog (*-geo-pending.md + *-geo-held.md through the Class 2 reviewer), then collect signals (geo-digest.log + geo-quiz.log + grill.md counter-takes + git diffs, past 7 days); Phase 2 classify Class 1 (auto-apply) vs Class 2 (independent reviewer) per the risk table; Phase 3 generate 3-5 candidate variants per target file, run evals, pick winner per the eval gate; Phase 4 Class 1 commit+push to the plugin source repo; Class 2 → spawn ONE fresh-context Opus reviewer agent that returns APPLY/REJECT/HOLD per item, commit+push the APPLY items, NEVER email the user for approval; Phase 5 write report to daily/improve-reports/{date}-geo.md; Phase 6 append outcome-log line to daily/skill-outcomes/geo-improve.log, commit+push that row even on a zero-signal run. Rules: NEVER edit installed plugin copies; Class 1 hard gates (prompt diff <=200 chars; non-primary source add/drop only; no change to SKILL.md required-structure lines); primary sources (Ly Xuan Hai, Thayer, ISEAS) are ALWAYS Class 2; reviewer unavailable → result=partial reason=reviewer-unavailable, no email; eval gate non-negotiable; zero signals → still drain the backlog, log pass, commit+push, exit. Done = an outcome-log row exists in daily/skill-outcomes/geo-improve.log AND is committed+pushed. Do not stop until confirmed.",
-  },
+  // "geo-dev" (daily 07:00) and "geo-improve" (Fri 21:00) lived here until 2026-12-14. They now
+  // run as Geo's Orca automations "geo-dev daily" and "geo-improve weekly" (07:00 / Fri 21:00
+  // Zurich), with the same prompts. Geo owns them there, and Orca gates each run on a token
+  // budget. Geo ran `launchctl bootout` + `disable` on com.brain.automation.geo-dev and
+  // com.brain.automation.geo-improve, and the plists were deleted. Deleted here, not left
+  // unscheduled, so there is exactly one home and gen-automation-plists.ts cannot re-install
+  // them; `git show 'HEAD^:scripts/automations.config.ts'` has the originals.
 };
 
 // The geo-* prompts embed absolute repo paths so the headless agent has no ambiguity about where

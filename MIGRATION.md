@@ -62,7 +62,7 @@ secrets file.
 3. `bun install` in `brain-ops`.
 4. Writes `~/.brain-os/brain-os.config.md` and a `~/.config/brain/env` **skeleton** (never clobbers).
 5. Syncs shared `~/.claude` config from `claude-config` (`CLAUDE.md`, `RTK.md`, `rules/`, `hooks/`; backs up changed files).
-6. Generates all 15 launchd plists from the committed configs.
+6. Generates all 11 launchd plists from the committed configs.
 7. With `--load`: `launchctl bootstrap` + `enable` every job.
 
 ### What you must do by hand (one-time)
@@ -108,9 +108,9 @@ Notes:
 
 ---
 
-## The jobs (15 launchd labels)
+## The jobs (11 launchd labels)
 
-**10 agent automations** (`claude -p`, generated from `scripts/automations.config.ts`):
+**7 agent automations** (`claude -p`, generated from `scripts/automations.config.ts`):
 
 | id | schedule (local) | model | workdir |
 |---|---|---|---|
@@ -121,9 +121,10 @@ Notes:
 | story-doctor | 07:00 / 13:00 / 19:00 | opus | brain-os-plugin |
 | weekday-audit | Mon–Fri 09:00 | sonnet | brain-os-plugin |
 | backlog-cleanup | Mon 09:00 | opus | brain |
-| geo-dev | daily 07:00 | opus | brain-geo-analysis-plugin |
-| geo-digest | Sat 08:00 | opus | brain |
-| geo-improve | Fri 21:00 | opus | brain-geo-analysis-plugin |
+
+> **Not here:** `geo-digest` runs in GitHub Actions (ai-brain `.github/workflows/geo-digest.yml`, since 2026-08-08).
+> `geo-dev` (daily 07:00) and `geo-improve` (Fri 21:00) run as Geo's Orca automations
+> "geo-dev daily" and "geo-improve weekly" (since 2026-12-14, gated by a token budget) — Geo owns them; nothing to migrate.
 
 **4 support jobs** (bash crons + bun watchdogs, generated from `scripts/gen-ops-plists.ts`):
 
@@ -142,7 +143,7 @@ Notes:
 ## Verify
 
 ```bash
-launchctl list | grep com.brain            # all 14 labels present
+launchctl list | grep com.brain            # all 11 labels present (+ com.brain.geo-video-followup if installed)
 # dry-run one agent job end-to-end (writes + pushes a real report):
 bun run ~/work/brain-ops/scripts/run-automation.ts vault-lint
 tail -f ~/.local/state/brain-automations/vault-lint/launchd.out.log
